@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Cluster</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #fff; --text: #1d2330; --muted: #6b7280; --line: #e3e5ea;
+    --ok: #1f9d55; --bad: #d64545; --warn: #c27c0e; --accent: #2f6fde; --flash: #fff6c7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { background: #1d2330; color: #fff; padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+  header h1 { font-size: 20px; margin: 0 12px 0 0; }
+  header .kv { color: #c9cede; }
+  header .kv b { color: #fff; }
+  main { padding: 16px 20px; display: grid; gap: 16px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; }
+  .scroll { overflow-x: auto; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; }
+  .green { background: var(--ok); } .red { background: var(--bad); } .amber { background: var(--warn); } .grey { background: #8a90a0; }
+  .st-WAITING_PAYMENT { background: #8a90a0; } .st-IN_PAYMENT { background: var(--warn); }
+  .st-PAID { background: var(--accent); } .st-ISSUED { background: var(--ok); } .st-CANCELLED { background: var(--bad); }
+  tr.flash td { background: var(--flash); }
+  .bar { height: 9px; border-radius: 4px; display: inline-block; vertical-align: middle; }
+  .bar.owned { background: var(--accent); } .bar.backup { background: #9ab7ee; }
+  button { font: inherit; padding: 3px 10px; border: 1px solid #c7ccd6; background: #fff; border-radius: 5px; cursor: pointer; }
+  button:hover { background: #eef2fb; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  input, select { font: inherit; padding: 3px 6px; border: 1px solid #c7ccd6; border-radius: 5px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .muted { color: var(--muted); }
+  .mismatch { color: var(--bad); font-weight: 600; }
+  .result { margin-top: 8px; padding: 6px 10px; border-radius: 5px; display: none; }
+  .result.ok { display: block; background: #e5f6ec; color: #11633a; }
+  .result.bad { display: block; background: #fbe7e7; color: #8f2121; }
+  .banner { padding: 8px 12px; border-radius: 6px; background: #fbe7e7; color: #8f2121; font-weight: 600; display: none; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+  #log { font: 12px/1.5 Consolas, monospace; max-height: 260px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+  #log li { border-bottom: 1px dotted var(--line); padding: 2px 0; }
+  #log .err { color: var(--bad); } #log .okm { color: #11633a; } #log .info { color: #2f4f8f; }
+  details summary { cursor: pointer; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1 id="node">…</h1>
+  <span class="kv">members <b id="memberCount">-</b></span>
+  <span class="kv">coordinator <b id="coordinator">-</b></span>
+  <span class="kv">state <b id="clusterState">-</b></span>
+  <span id="safe" class="pill grey">cluster safe ?</span>
+  <span id="writes" class="pill grey">writes ?</span>
+  <span id="clock" class="pill amber" style="display:none"></span>
+  <span class="kv" id="reload"></span>
+</header>
+
+<main>
+  <div id="banner" class="banner"></div>
+
+  <section>
+    <h2>Members <span class="muted">(owned / backup entries of the <code>tokens</code> map on each member)</span></h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Laptop</th><th>Address</th><th>UUID</th><th>Flags</th><th>Owned</th><th>Backup</th><th>Heap</th><th style="width:35%">Spread</th></tr></thead>
+        <tbody id="members"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="two">
+    <section>
+      <h2>Create token</h2>
+      <div class="row"><input id="customer" placeholder="Customer name" style="flex:1"></div>
+      <div id="lines"></div>
+      <div class="row"><button class="primary" onclick="createToken()">Create</button></div>
+      <div id="createResult" class="result"></div>
+    </section>
+
+    <section>
+      <h2>Test panel</h2>
+      <div class="row">
+        <input id="seedCount" type="number" value="20" min="1" max="500" style="width:70px">
+        <button onclick="seed()">Seed tokens</button>
+      </div>
+      <div class="row">
+        <select id="raceKey"><option value="">pick a WAITING_PAYMENT token</option></select>
+        <input id="racers" type="number" value="10" min="2" max="100" style="width:60px" title="racers">
+        <button onclick="race()">Race lock</button>
+      </div>
+      <div class="row">
+        <label><input id="force" type="checkbox"> force release (supervisor)</label>
+        <input id="invoice" placeholder="invoice no for Pay (blank = auto)" style="flex:1">
+      </div>
+      <div class="row"><button class="danger" onclick="safeShutdown()">Safe shutdown this laptop</button></div>
+      <div id="testResult" class="result"></div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Cluster data <span class="muted" id="tokenCount"></span></h2>
+    <div id="actionResult" class="result"></div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Key</th><th>Customer</th><th>Total</th><th>Status</th><th>Ver</th><th>Owner</th><th>Part.</th><th>Locked by</th><th>Invoice</th><th>Last change</th><th>Actions</th></tr></thead>
+        <tbody id="tokens"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <details id="localDetails">
+      <summary>Local DB copy (this laptop's H2) <span class="muted" id="localCount"></span></summary>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Key</th><th>Status</th><th>H2 version</th><th>Cluster version</th><th>Saved at</th></tr></thead>
+          <tbody id="local"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <section>
+    <h2>Event log <span class="muted">(this page, newest first)</span></h2>
+    <ul id="log"></ul>
+  </section>
+</main>
+
+<script>
+const POLL_MS = 2000, FLASH_MS = 5000;
+const state = { versions: {}, changedAt: {}, members: null, clusterVersions: {}, first: true };
+
+const $ = id => document.getElementById(id);
+const esc = v => v == null ? '' : String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const time = iso => iso ? new Date(iso).toLocaleTimeString() : '';
+
+function log(text, cls = '') {
+  const li = document.createElement('li');
+  li.className = cls;
+  li.textContent = new Date().toLocaleTimeString() + '  ' + text;
+  $('log').prepend(li);
+  while ($('log').children.length > 50) $('log').lastChild.remove();
+}
+
+function showResult(id, ok, text) {
+  const el = $(id);
+  el.className = 'result ' + (ok ? 'ok' : 'bad');
+  el.textContent = text;
+}
+
+async function call(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* empty body */ }
+  if (!res.ok) {
+    const err = new Error((data && data.message) || res.status + ' ' + res.statusText);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+// ---------- polling ----------
+async function poll() {
+  const [info, stats, tokens, local] = await Promise.allSettled([
+    call('GET', '/api/cluster'), call('GET', '/api/cluster/stats'),
+    call('GET', '/api/tokens'), call('GET', '/api/local-db/tokens')
+  ]);
+  if (info.status === 'fulfilled') renderHeader(info.value);
+  else setBanner('This laptop\'s app is not answering: ' + info.reason.message);
+  if (info.status === 'fulfilled') renderMembers(info.value, stats.status === 'fulfilled' ? stats.value : []);
+  if (tokens.status === 'fulfilled') {
+    renderTokens(tokens.value);
+    if (info.status === 'fulfilled') setBanner(null);
+  } else {
+    setBanner('Cluster data unavailable: ' + tokens.reason.message);
+  }
+  if (local.status === 'fulfilled') renderLocal(local.value);
+}
+
+function setBanner(text) {
+  $('banner').style.display = text ? 'block' : 'none';
+  $('banner').textContent = text || '';
+}
+
+function pill(el, ok, yes, no) {
+  el.className = 'pill ' + (ok ? 'green' : 'red');
+  el.textContent = ok ? yes : no;
+}
+
+function renderHeader(info) {
+  document.title = info.nodeName + ' · Token Cluster';
+  $('node').textContent = info.nodeName;
+  $('memberCount').textContent = info.memberCount;
+  $('coordinator').textContent = info.coordinator || '-';
+  $('clusterState').textContent = info.clusterState;
+  pill($('safe'), info.clusterSafe, 'cluster safe', 'cluster NOT safe (migrating / missing backups)');
+  if (info.protectionEnabled) {
+    pill($('writes'), info.writesAllowed, 'writes allowed (min ' + info.minMembers + ')',
+         'writes REFUSED: below ' + info.minMembers + ' members');
+  } else {
+    $('writes').className = 'pill amber';
+    $('writes').textContent = 'split-brain protection off';
+  }
+  $('clock').style.display = info.clockWarning ? 'inline-block' : 'none';
+  $('clock').textContent = info.clockWarning || '';
+  const r = info.lastReload;
+  $('reload').innerHTML = r
+    ? `reload <b>${esc(r.loaded)}</b> loaded · <b>${esc(r.applied)}</b> applied · <b>${esc(r.stale)}</b> stale · <b>${esc(r.conflicts)}</b> conflicts`
+    : 'reload <b>pending</b>';
+
+  const uuids = info.members.map(m => m.uuid);
+  if (state.members) {
+    info.members.filter(m => !state.members.includes(m.uuid))
+      .forEach(m => log('member joined: ' + m.nodeName + ' ' + m.address, 'info'));
+    state.members.filter(u => !uuids.includes(u))
+      .forEach(u => log('member left: ' + (state.memberNames[u] || u), 'err'));
+  }
+  state.members = uuids;
+  state.memberNames = Object.fromEntries(info.members.map(m => [m.uuid, m.nodeName + ' ' + m.address]));
+}
+
+function renderMembers(info, stats) {
+  const byUuid = Object.fromEntries(stats.map(s => [s.uuid, s]));
+  const max = Math.max(1, ...stats.map(s => s.ownedEntries + s.backupEntries));
+  $('members').innerHTML = info.members.map(m => {
+    const s = byUuid[m.uuid] || { ownedEntries: -1, backupEntries: -1, heapCostBytes: -1 };
+    const known = s.ownedEntries >= 0;
+    const flags = [m.local ? 'this laptop' : '', m.oldest ? 'coordinator' : ''].filter(Boolean).join(', ');
+    const ow = known ? (s.ownedEntries / max * 100) : 0, bw = known ? (s.backupEntries / max * 100) : 0;
+    return `<tr>
+      <td><b>${esc(m.nodeName)}</b></td><td>${esc(m.address)}</td>
+      <td class="muted">${esc(m.uuid.slice(0, 8))}…</td><td>${esc(flags)}</td>
+      <td>${known ? s.ownedEntries : '?'}</td><td>${known ? s.backupEntries : '?'}</td>
+      <td>${known ? (s.heapCostBytes / 1024).toFixed(1) + ' KB' : '?'}</td>
+      <td><span class="bar owned" style="width:${ow}%"></span><span class="bar backup" style="width:${bw}%"></span></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderTokens(rows) {
+  const now = Date.now();
+  state.clusterVersions = {};
+  rows.forEach(r => {
+    const t = r.token;
+    state.clusterVersions[t.key] = t.version;
+    if (!state.first && state.versions[t.key] !== t.version) state.changedAt[t.key] = now;
+    state.versions[t.key] = t.version;
+  });
+  state.first = false;
+  $('tokenCount').textContent = '(' + rows.length + ' tokens)';
+
+  $('tokens').innerHTML = rows.map(r => {
+    const t = r.token, k = esc(t.key);
+    const flash = now - (state.changedAt[t.key] || 0) < FLASH_MS ? 'flash' : '';
+    return `<tr class="${flash}">
+      <td><b>${k}</b></td><td>${esc(t.customerName)}</td><td>${esc(t.billTotal)}</td>
+      <td><span class="pill st-${esc(t.status)}">${esc(t.status)}</span></td>
+      <td>${esc(t.version)}</td><td>${esc(r.ownerNode)} <span class="muted">${esc(r.ownerAddress)}</span></td>
+      <td>${esc(r.partitionId)}</td><td>${esc(t.lockedByNode)}</td><td>${esc(t.invoiceNo)}</td>
+      <td>${esc(t.lastChangedByNode)} <span class="muted">${time(t.lastChangedAt)}</span></td>
+      <td>
+        <button onclick="act('${k}','lock')">Lock</button>
+        <button onclick="act('${k}','release')">Release</button>
+        <button onclick="act('${k}','pay')">Pay</button>
+        <button onclick="act('${k}','issue')">Issue</button>
+        <button onclick="act('${k}','void')">Void</button>
+      </td>
+    </tr>`;
+  }).join('');
+
+  const sel = $('raceKey'), current = sel.value;
+  const waiting = rows.filter(r => r.token.status === 'WAITING_PAYMENT').map(r => r.token.key);
+  sel.innerHTML = '<option value="">pick a WAITING_PAYMENT token</option>' +
+    waiting.map(k => `<option ${k === current ? 'selected' : ''}>${esc(k)}</option>`).join('');
+}
+
+function renderLocal(rows) {
+  $('localCount').textContent = '(' + rows.length + ' rows)';
+  $('local').innerHTML = rows.map(r => {
+    const cv = state.clusterVersions[r.key];
+    const mismatch = cv !== undefined && cv !== r.version;
+    return `<tr>
+      <td>${esc(r.key)}</td><td><span class="pill st-${esc(r.status)}">${esc(r.status)}</span></td>
+      <td class="${mismatch ? 'mismatch' : ''}">${esc(r.version)}${mismatch ? ' ≠' : ''}</td>
+      <td>${cv === undefined ? '<span class="muted">-</span>' : esc(cv)}</td>
+      <td class="muted">${time(r.savedAt)}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ---------- actions ----------
+async function act(key, action) {
+  let url = `/api/tokens/${encodeURIComponent(key)}/${action}`, body;
+  if (action === 'release' && $('force').checked) url += '?force=true';
+  if (action === 'pay') body = { invoiceNo: $('invoice').value.trim() || null };
+  try {
+    const r = await call('POST', url, body);
+    showResult('actionResult', true, `${key} ${action}: ${r.message}${r.changed ? '' : ' (no change)'}`);
+    log(`${key} ${action}: OK ${r.message}`, 'okm');
+  } catch (e) {
+    showResult('actionResult', false, `${key} ${action}: ${e.message}`);
+    log(`${key} ${action}: REFUSED ${e.message}`, 'err');
+  }
+  poll();
+}
+
+function initLines() {
+  const items = [['Paracetamol 500mg', 2, 5], ['Vitamin C 1000mg', 1, 12], ['', 1, '']];
+  $('lines').innerHTML = items.map(([n, q, p], i) => `<div class="row">
+    <input id="item${i}" placeholder="Item ${i + 1}" value="${esc(n)}" style="flex:1">
+    <input id="qty${i}" type="number" min="1" value="${q}" style="width:60px" title="qty">
+    <input id="price${i}" type="number" min="0" step="0.01" value="${p}" style="width:90px" placeholder="unit price">
+  </div>`).join('');
+}
+
+async function createToken() {
+  const lines = [0, 1, 2].map(i => ({
+    itemName: $('item' + i).value.trim(), qty: Number($('qty' + i).value), unitPrice: $('price' + i).value
+  })).filter(l => l.itemName);
+  try {
+    const t = await call('POST', '/api/tokens', { customerName: $('customer').value, lines });
+    showResult('createResult', true, `created ${t.key} (total ${t.billTotal})`);
+    log(`created ${t.key} for ${t.customerName}`, 'okm');
+  } catch (e) {
+    showResult('createResult', false, e.message);
+    log('create failed: ' + e.message, 'err');
+  }
+  poll();
+}
+
+async function seed() {
+  try {
+    const keys = await call('POST', '/api/test/seed?count=' + $('seedCount').value);
+    showResult('testResult', true, `seeded ${keys.length} tokens: ${keys[0]} … ${keys[keys.length - 1]}`);
+    log(`seeded ${keys.length} tokens`, 'okm');
+  } catch (e) {
+    showResult('testResult', false, e.message);
+    log('seed failed: ' + e.message, 'err');
+  }
+  poll();
+}
+
+async function race() {
+  const key = $('raceKey').value;
+  if (!key) { showResult('testResult', false, 'pick a WAITING_PAYMENT token first'); return; }
+  try {
+    const r = await call('POST', `/api/test/race/${encodeURIComponent(key)}?racers=${$('racers').value}`);
+    const ok = r.succeeded === 1;
+    showResult('testResult', ok, `race on ${key}: ${r.succeeded} of ${r.racers} succeeded (winner ${r.winner})` +
+      (ok ? ' ✔ exactly one' : ' ✘ expected exactly one'));
+    log(`race ${key}: ${r.succeeded}/${r.racers} succeeded, winner ${r.winner}`, ok ? 'okm' : 'err');
+  } catch (e) {
+    showResult('testResult', false, e.message);
+    log('race failed: ' + e.message, 'err');
+  }
+  poll();
+}
+
+async function safeShutdown() {
+  if (!confirm('Wait until the cluster is safe, then shut down THIS laptop\'s member and app?')) return;
+  showResult('testResult', true, 'waiting for the cluster to be safe…');
+  try {
+    const r = await call('POST', '/api/test/shutdown-safe');
+    showResult('testResult', true, r.message + (r.lastMember ? ' (it was the last member)' : ''));
+    log('safe shutdown: ' + r.message, 'info');
+  } catch (e) {
+    showResult('testResult', false, e.message);
+    log('safe shutdown refused: ' + e.message, 'err');
+  }
+}
+
+initLines();
+poll();
+setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+app:
+  node-name: LAPTOP-1
+  cluster:
+    name: TOKEN-TEST
+    port: 5801
+    interface: 192.168.1.*
+    members: 192.168.1.10,192.168.1.11,192.168.1.12
+    backup-count: 1
+    min-members: 2
+    heartbeat-timeout-seconds: 15
+server:
+  port: 8080
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/tokens-${app.node-name}
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  h2:
+    console:
+      enabled: true
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+logging:
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %5p [${app.node-name}] [%15.15t] %-36.36logger{35} : %m%n"
